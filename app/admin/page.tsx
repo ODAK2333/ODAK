@@ -121,14 +121,26 @@ export default function AdminPage() {
       };
 
       const result = editingId
-        ? await db.from("rooms").update(values).eq("id", editingId)
-        : await db.from("rooms").insert({
-            ...values,
-            is_active: true,
-          });
+  ? await db
+      .from("rooms")
+      .update(values)
+      .eq("id", editingId)
+      .select("id")
+  : await db
+      .from("rooms")
+      .insert({
+        ...values,
+        is_active: true,
+      })
+      .select("id");
 
-      if (result.error) throw result.error;
+if (result.error) throw result.error;
 
+if (!result.data || result.data.length === 0) {
+  throw new Error(
+    "İşlem tamamlanmadı. Kayıt güncellenmedi veya oluşturulmadı."
+  );
+}
       setTitle("");
       setCategory("Tartışma");
       setDescription("");
