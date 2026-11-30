@@ -27,7 +27,6 @@ function errorText(error: unknown) {
 
 export default function Home() {
   const [db] = useState(() => supabase());
-
   const [rooms, setRooms] = useState<Room[]>([]);
   const [room, setRoom] = useState<Room | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -119,7 +118,10 @@ export default function Home() {
         }
       )
       .subscribe((channelStatus) => {
-        if (channelStatus === "CHANNEL_ERROR" || channelStatus === "TIMED_OUT") {
+        if (
+          channelStatus === "CHANNEL_ERROR" ||
+          channelStatus === "TIMED_OUT"
+        ) {
           setStatus("Oda güncelleme bağlantısında sorun var.");
         }
       });
@@ -129,16 +131,21 @@ export default function Home() {
     };
   }, [db, loadRooms]);
 
-  // Odaya giriş ve son 100 mesajın yüklenmesi
+  // Odaya giriş: yalnızca son 24 saatin mesajları
   async function enter(selectedRoom: Room) {
     setRoom(selectedRoom);
     setMessages([]);
     setStatus("Sohbete bağlanıyor…");
 
+    const since = new Date(
+      Date.now() - 24 * 60 * 60 * 1000
+    ).toISOString();
+
     const { data, error } = await db
       .from("messages")
       .select("*")
       .eq("room_id", selectedRoom.id)
+      .gte("created_at", since)
       .order("created_at", { ascending: false })
       .limit(100);
 
@@ -148,7 +155,6 @@ export default function Home() {
       return;
     }
 
-    // Canlı gelen mesajları geçmiş yüklenirken kaybetme.
     setMessages((previous) => {
       const history = [...(data ?? [])].reverse();
       const liveMessages = previous.filter(
@@ -158,15 +164,20 @@ export default function Home() {
       const combined = [...history, ...liveMessages];
       const unique = new Map(combined.map((message) => [message.id, message]));
 
-      return [...unique.values()].sort(
-        (a, b) =>
-          new Date(a.created_at).getTime() -
-          new Date(b.created_at).getTime()
-      );
+      return [...unique.values()]
+        .filter(
+          (message) =>
+            new Date(message.created_at).getTime() >= Date.now() - 86400000
+        )
+        .sort(
+          (a, b) =>
+            new Date(a.created_at).getTime() -
+            new Date(b.created_at).getTime()
+        );
     });
   }
 
-  // Seçili odanın canlı mesaj bağlantısı
+  // Yeni mesajları ve silinen mesajları canlı takip et
   useEffect(() => {
     if (!room) return;
 
@@ -188,8 +199,32 @@ export default function Home() {
               return previous;
             }
 
+            if (
+              new Date(newMessage.created_at).getTime() <
+              Date.now() - 86400000
+            ) {
+              return previous;
+            }
+
             return [...previous, newMessage];
           });
+        }
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "DELETE",
+          schema: "public",
+          table: "messages",
+        },
+        (payload) => {
+          const deletedId = payload.old.id;
+
+          if (deletedId) {
+            setMessages((previous) =>
+              previous.filter((message) => message.id !== deletedId)
+            );
+          }
         }
       )
       .subscribe((channelStatus) => {
