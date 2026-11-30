@@ -25,7 +25,6 @@ export default function Home() {
       const saved = localStorage.getItem("odak-nickname");
       setNickname(saved || `Misafir${Math.floor(100+Math.random()*900)}`);
       await loadRooms();
-      setStatus("Çevrimiçi");
     })().catch(()=>setStatus("Bağlantı kurulamadı — Supabase ayarlarını kontrol et."));
     const channel = db.channel("public-room-list").on("postgres_changes",
       {event:"*",schema:"public",table:"rooms"},()=>loadRooms()).subscribe();
