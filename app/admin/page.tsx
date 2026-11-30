@@ -106,6 +106,7 @@ export default function AdminPage() {
     event.preventDefault();
 
     const cleanTitle = title.trim();
+
     if (!cleanTitle) {
       setStatus("Oda adı boş bırakılamaz.");
       return;
@@ -121,33 +122,36 @@ export default function AdminPage() {
       };
 
       const result = editingId
-  ? await db
-      .from("rooms")
-      .update(values)
-      .eq("id", editingId)
-      .select("id")
-  : await db
-      .from("rooms")
-      .insert({
-        ...values,
-        is_active: true,
-      })
-      .select("id");
+        ? await db
+            .from("rooms")
+            .update(values)
+            .eq("id", editingId)
+            .select("id")
+        : await db
+            .from("rooms")
+            .insert({
+              ...values,
+              is_active: true,
+            })
+            .select("id");
 
-if (result.error) throw result.error;
+      if (result.error) throw result.error;
 
-if (!result.data || result.data.length === 0) {
-  throw new Error(
-    "İşlem tamamlanmadı. Kayıt güncellenmedi veya oluşturulmadı."
-  );
-}
+      if (!result.data || result.data.length === 0) {
+        throw new Error(
+          "İşlem tamamlanmadı. Kayıt güncellenmedi veya oluşturulmadı."
+        );
+      }
+
+      const wasEditing = Boolean(editingId);
+
       setTitle("");
       setCategory("Tartışma");
       setDescription("");
       setEditingId(null);
 
       await loadRooms();
-      setStatus(editingId ? "Oda güncellendi." : "Yeni oda oluşturuldu.");
+      setStatus(wasEditing ? "Oda güncellendi." : "Yeni oda oluşturuldu.");
     } catch (error) {
       setStatus(
         error instanceof Error ? error.message : "Oda kaydedilemedi."
@@ -181,21 +185,88 @@ if (!result.data || result.data.length === 0) {
 
     setBusy(true);
 
-    const { error } = await db
-      .from("rooms")
-      .update({ is_active: !room.is_active })
-      .eq("id", room.id);
+    try {
+      const { data, error } = await db
+        .from("rooms")
+        .update({ is_active: !room.is_active })
+        .eq("id", room.id)
+        .select("id");
 
-    if (error) {
-      setStatus("Oda durumu değiştirilemedi: " + error.message);
-    } else {
-      setStatus(
-        room.is_active ? "Oda kapatıldı." : "Oda yeniden açıldı."
-      );
+      if (error) throw error;
+
+      if (!data || data.length === 0) {
+        throw new Error("Oda durumu değiştirilemedi.");
+      }
+
+      setStatus(room.is_active ? "Oda kapatıldı." : "Oda yeniden açıldı.");
       await loadRooms();
+    } catch (error) {
+      setStatus(
+        "Oda durumu değiştirilemedi: " +
+          (error instanceof Error ? error.message : "Bilinmeyen hata")
+      );
+    } finally {
+      setBusy(false);
     }
+  }
 
-    setBusy(false);
+  async function deleteRoom(room: Room) {
+    const confirmed = window.confirm(
+      `"${room.title}" odasını kalıcı olarak silmek istiyor musun?\n\nBu işlem odadaki TÜM mesajları da silecek. Bu işlem geri alınamaz.`
+    );
+
+    if (!confirmed) return;
+
+    setBusy(true);
+    setStatus("Oda ve mesajları siliniyor...");
+
+    try {
+      const { error: messageError } = await db
+        .from("messages")
+        .delete()
+        .eq("room_id", room.id)
+        .select("id");
+
+      if (messageError) throw messageError;
+
+      const { data, error: roomError } = await db
+        .from("rooms")
+        .delete()
+        .eq("id", room.id)
+        .select("id");
+
+      if (roomError) throw roomError;
+
+      if (!data || data.length === 0) {
+        throw new Error(
+          "Mesajlar silindi ancak oda silinemedi. Oda silme yetkisini kontrol et."
+        );
+      }
+
+      setRooms((previous) =>
+        previous.filter((item) => item.id !== room.id)
+      );
+
+      setMessages((previous) =>
+        previous.filter((message) => message.room_id !== room.id)
+      );
+
+      if (editingId === room.id) {
+        cancelEdit();
+      }
+
+      setStatus(`"${room.title}" odası ve bütün mesajları silindi.`);
+      await loadRooms();
+      await loadMessages();
+    } catch (error) {
+      setStatus(
+        "Oda silinemedi: " +
+          (error instanceof Error ? error.message : "Bilinmeyen hata")
+      );
+      await Promise.all([loadRooms(), loadMessages()]);
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function deleteMessage(id: string) {
@@ -205,21 +276,27 @@ if (!result.data || result.data.length === 0) {
 
     setBusy(true);
 
-    const { error } = await db
-      .from("messages")
-      .delete()
-      .eq("id", id);
+    try {
+      const { error } = await db
+        .from("messages")
+        .delete()
+        .eq("id", id);
 
-    if (error) {
-      setStatus("Mesaj silinemedi: " + error.message);
-    } else {
+      if (error) throw error;
+
       setMessages((previous) =>
         previous.filter((message) => message.id !== id)
       );
-      setStatus("Mesaj silindi.");
-    }
 
-    setBusy(false);
+      setStatus("Mesaj silindi.");
+    } catch (error) {
+      setStatus(
+        "Mesaj silinemedi: " +
+          (error instanceof Error ? error.message : "Bilinmeyen hata")
+      );
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function logout() {
@@ -245,6 +322,7 @@ if (!result.data || result.data.length === 0) {
         { event: "DELETE", schema: "public", table: "messages" },
         (payload) => {
           const deletedId = payload.old.id;
+
           if (deletedId) {
             setMessages((previous) =>
               previous.filter((message) => message.id !== deletedId)
@@ -452,9 +530,11 @@ if (!result.data || result.data.length === 0) {
                   </span>
 
                   <h3>{room.title}</h3>
+
                   <p style={{ color: "#aebbd2" }}>
                     {room.category}
                   </p>
+
                   <p>{room.description || "Açıklama yok."}</p>
 
                   <div style={{ display: "flex", gap: 9, flexWrap: "wrap" }}>
@@ -473,7 +553,26 @@ if (!result.data || result.data.length === 0) {
                     >
                       {room.is_active ? "Odayı kapat" : "Yeniden aç"}
                     </button>
+
+                    <button
+                      disabled={busy || room.is_active}
+                      onClick={() => void deleteRoom(room)}
+                      style={dangerStyle}
+                      title={
+                        room.is_active
+                          ? "Silmeden önce odayı kapatmalısın."
+                          : "Odayı ve bütün mesajlarını sil."
+                      }
+                    >
+                      Odayı sil
+                    </button>
                   </div>
+
+                  {room.is_active && (
+                    <p style={{ color: "#f0ad65", fontSize: 12 }}>
+                      Silmek için önce odayı kapat.
+                    </p>
+                  )}
                 </article>
               ))}
             </>
