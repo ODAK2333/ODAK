@@ -1,4 +1,4 @@
- "use client";
+3 "use client";
 import { useEffect, useState } from "react";
 import { supabase } from "../lib/supabase";
 
@@ -56,7 +56,9 @@ export default function Home() {
     setBusy(true);
     const nick=nickname.trim().slice(0,24)||"Misafir";
     localStorage.setItem("odak-nickname",nick);
-    const {data:{user}}=await db.auth.getUser();\n    if(!user){setStatus("Anonim oturum açılamadı. Sayfayı yenileyin.");setBusy(false);return;}\n    const {error}=await db.from("messages").insert({room_id:room.id,user_id:user.id,nickname:nick,body:draft.trim().slice(0,1000)});
+    const { data: { user } } = await db.auth.getUser();
+    if (!user) { setStatus("Anonim oturum açılamadı. Sayfayı yenileyin."); setBusy(false); return; }
+    const { error } = await db.from("messages").insert({ room_id: room.id, user_id: user.id, nickname: nick, body: draft.trim().slice(0, 1000) });
     if(error)setStatus(error.message); else setDraft("");
     setBusy(false);
   }
