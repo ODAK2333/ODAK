@@ -16,9 +16,15 @@ type Room = {
 type Message = {
   id: string;
   room_id: string;
+  user_id?: string;
   nickname: string;
   body: string;
   created_at: string;
+};
+
+type RoomRead = {
+  room_id: string;
+  last_read_at: string;
 };
 
 function errorText(error: unknown) {
@@ -35,6 +41,8 @@ export default function Home() {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("Bağlanıyor…");
   const [category, setCategory] = useState("Tümü");
+  const [userId, setUserId] = useState<string | null>(null);
+  const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({});
 
   const categories = ["Tümü", "Tartışma", "Oyun", "Tanışma", "Anket", "İtiraf"];
 
@@ -54,7 +62,58 @@ export default function Home() {
     return true;
   }, [db]);
 
-  // Anonim oturum ve ilk oda yüklemesi
+  // Okunmamış mesaj sayılarını veritabanından hesapla.
+  const loadUnreadCounts = useCallback(async (currentUserId: string) => {
+    const since = new Date(Date.now() - 86400000).toISOString();
+
+    const [
+      { data: recentMessages, error: messagesError },
+      { data: reads, error: readsError },
+    ] = await Promise.all([
+      db
+        .from("messages")
+        .select("room_id, user_id, created_at")
+        .gte("created_at", since),
+      db
+        .from("room_reads")
+        .select("room_id, last_read_at")
+        .eq("user_id", currentUserId),
+    ]);
+
+    if (messagesError) {
+      setStatus(`Okunmamış mesajlar yüklenemedi: ${messagesError.message}`);
+      return;
+    }
+
+    if (readsError) {
+      setStatus(`Okuma kayıtları yüklenemedi: ${readsError.message}`);
+      return;
+    }
+
+    const readMap = new Map(
+      ((reads ?? []) as RoomRead[]).map((item) => [
+        item.room_id,
+        new Date(item.last_read_at).getTime(),
+      ])
+    );
+
+    const counts: Record<string, number> = {};
+
+    for (const message of recentMessages ?? []) {
+      if (message.user_id === currentUserId) continue;
+
+      const lastRead = readMap.get(message.room_id) ?? 0;
+      const messageTime = new Date(message.created_at).getTime();
+
+      if (messageTime > lastRead) {
+        counts[message.room_id] = (counts[message.room_id] ?? 0) + 1;
+      }
+    }
+
+    setUnreadCounts(counts);
+  }, [db]);
+
+  // Anonim oturum ve ilk yükleme
   useEffect(() => {
     let active = true;
 
@@ -67,20 +126,21 @@ export default function Home() {
 
         if (sessionError) throw sessionError;
 
-        if (!session) {
-          const { error: signInError } = await db.auth.signInAnonymously();
-          if (signInError) throw signInError;
+        let currentUser = session?.user ?? null;
+
+        if (!currentUser) {
+          const { data, error } = await db.auth.signInAnonymously();
+          if (error) throw error;
+          currentUser = data.user;
         }
 
-        const {
-          data: { user },
-          error: userError,
-        } = await db.auth.getUser();
-
-        if (userError) throw userError;
-        if (!user) throw new Error("Anonim kullanıcı oturumu oluşturulamadı.");
+        if (!currentUser) {
+          throw new Error("Anonim kullanıcı oturumu oluşturulamadı.");
+        }
 
         if (!active) return;
+
+        setUserId(currentUser.id);
 
         const savedNickname = localStorage.getItem("odak-nickname");
         setNickname(
@@ -89,13 +149,14 @@ export default function Home() {
 
         const loaded = await loadRooms();
 
-        if (active && loaded) {
-          setStatus("Çevrimiçi");
+        if (!active) return;
+
+        if (loaded) {
+          await loadUnreadCounts(currentUser.id);
+          if (active) setStatus("Çevrimiçi");
         }
       } catch (error) {
-        if (active) {
-          setStatus(`Bağlantı hatası: ${errorText(error)}`);
-        }
+        if (active) setStatus(`Bağlantı hatası: ${errorText(error)}`);
       }
     }
 
@@ -104,9 +165,9 @@ export default function Home() {
     return () => {
       active = false;
     };
-  }, [db, loadRooms]);
+  }, [db, loadRooms, loadUnreadCounts]);
 
-  // Oda listesinin gerçek zamanlı güncellenmesi
+  // Oda listesini gerçek zamanlı takip et
   useEffect(() => {
     const channel = db
       .channel("public-room-list")
@@ -131,15 +192,39 @@ export default function Home() {
     };
   }, [db, loadRooms]);
 
-  // Odaya giriş: yalnızca son 24 saatin mesajları
+  // Oda girişinde okuma zamanını kaydet
+  async function markRoomAsRead(selectedRoom: Room) {
+    if (!userId) return;
+
+    const readTime = new Date().toISOString();
+
+    const { error } = await db.from("room_reads").upsert(
+      {
+        user_id: userId,
+        room_id: selectedRoom.id,
+        last_read_at: readTime,
+      },
+      { onConflict: "user_id,room_id" }
+    );
+
+    if (error) {
+      setStatus(`Okuma kaydı yapılamadı: ${error.message}`);
+      return;
+    }
+
+    setUnreadCounts((previous) => ({
+      ...previous,
+      [selectedRoom.id]: 0,
+    }));
+  }
+
+  // Odaya giriş
   async function enter(selectedRoom: Room) {
     setRoom(selectedRoom);
     setMessages([]);
     setStatus("Sohbete bağlanıyor…");
 
-    const since = new Date(
-      Date.now() - 24 * 60 * 60 * 1000
-    ).toISOString();
+    const since = new Date(Date.now() - 86400000).toISOString();
 
     const { data, error } = await db
       .from("messages")
@@ -175,39 +260,50 @@ export default function Home() {
             new Date(b.created_at).getTime()
         );
     });
+
+    await markRoomAsRead(selectedRoom);
   }
 
-  // Yeni mesajları ve silinen mesajları canlı takip et
+  // Mesajları ve diğer odaların okunmamış sayılarını canlı takip et
   useEffect(() => {
-    if (!room) return;
+    if (!userId) return;
 
     const channel = db
-      .channel(`room-${room.id}`)
+      .channel("odak-all-messages")
       .on(
         "postgres_changes",
         {
           event: "INSERT",
           schema: "public",
           table: "messages",
-          filter: `room_id=eq.${room.id}`,
         },
         (payload) => {
           const newMessage = payload.new as Message;
 
-          setMessages((previous) => {
-            if (previous.some((message) => message.id === newMessage.id)) {
-              return previous;
-            }
+          if (newMessage.user_id === userId) return;
 
-            if (
-              new Date(newMessage.created_at).getTime() <
-              Date.now() - 86400000
-            ) {
-              return previous;
-            }
+          if (room?.id === newMessage.room_id) {
+            setMessages((previous) => {
+              if (previous.some((message) => message.id === newMessage.id)) {
+                return previous;
+              }
 
-            return [...previous, newMessage];
-          });
+              if (
+                new Date(newMessage.created_at).getTime() <
+                Date.now() - 86400000
+              ) {
+                return previous;
+              }
+
+              return [...previous, newMessage];
+            });
+          } else {
+            setUnreadCounts((previous) => ({
+              ...previous,
+              [newMessage.room_id]:
+                (previous[newMessage.room_id] ?? 0) + 1,
+            }));
+          }
         }
       )
       .on(
@@ -219,11 +315,16 @@ export default function Home() {
         },
         (payload) => {
           const deletedId = payload.old.id;
+          const deletedRoomId = payload.old.room_id;
 
-          if (deletedId) {
+          if (deletedId && room?.id === deletedRoomId) {
             setMessages((previous) =>
               previous.filter((message) => message.id !== deletedId)
             );
+          }
+
+          if (deletedRoomId) {
+            void loadUnreadCounts(userId);
           }
         }
       )
@@ -234,14 +335,14 @@ export default function Home() {
           channelStatus === "CHANNEL_ERROR" ||
           channelStatus === "TIMED_OUT"
         ) {
-          setStatus("Sohbet bağlantısında sorun var.");
+          setStatus("Mesaj bağlantısında sorun var.");
         }
       });
 
     return () => {
       void db.removeChannel(channel);
     };
-  }, [db, room?.id]);
+  }, [db, userId, room?.id, loadUnreadCounts]);
 
   // Mesaj gönderme
   async function send(event: FormEvent<HTMLFormElement>) {
@@ -357,18 +458,29 @@ export default function Home() {
           </div>
 
           <div className="rooms">
-            {filteredRooms.map((item) => (
-              <button
-                className="room"
-                key={item.id}
-                onClick={() => enter(item)}
-              >
-                <span className="pill">{item.category}</span>
-                <h3>{item.title}</h3>
-                <p>{item.description}</p>
-                <strong>Odaya katıl →</strong>
-              </button>
-            ))}
+            {filteredRooms.map((item) => {
+              const unread = unreadCounts[item.id] ?? 0;
+
+              return (
+                <button
+                  className="room"
+                  key={item.id}
+                  onClick={() => enter(item)}
+                >
+                  <span className="pill">{item.category}</span>
+
+                  {unread > 0 && (
+                    <span className="unread-badge">
+                      {unread > 99 ? "99+" : unread} okunmamış
+                    </span>
+                  )}
+
+                  <h3>{item.title}</h3>
+                  <p>{item.description}</p>
+                  <strong>Odaya katıl →</strong>
+                </button>
+              );
+            })}
           </div>
 
           {filteredRooms.length === 0 && (
