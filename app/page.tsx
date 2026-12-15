@@ -409,16 +409,20 @@ export default function Home() {
           }
         }
       )
-      .subscribe((channelStatus) => {
-        if (channelStatus === "SUBSCRIBED") {
-          setStatus("Çevrimiçi");
-        } else if (
-          channelStatus === "CHANNEL_ERROR" ||
-          channelStatus === "TIMED_OUT"
-        ) {
-          setStatus("Mesaj bağlantısında sorun var.");
-        }
-      });
+.subscribe((channelStatus) => {
+  console.log("ODAK MESAJ BAĞLANTI DURUMU:", channelStatus);
+
+  if (channelStatus === "SUBSCRIBED") {
+    setStatus("Mesaj bağlantısı aktif");
+  } else if (
+    channelStatus === "CHANNEL_ERROR" ||
+    channelStatus === "TIMED_OUT"
+  ) {
+    setStatus(`Mesaj bağlantı hatası: ${channelStatus}`);
+  } else {
+    setStatus(`Mesaj bağlantısı: ${channelStatus}`);
+  }
+});
 
     return () => {
       void db.removeChannel(channel);
