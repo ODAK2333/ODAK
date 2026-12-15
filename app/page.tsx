@@ -171,7 +171,6 @@ export default function Home() {
 
         if (loaded) {
           await Promise.all([loadUnreadCounts(currentUser.id), loadOccupancy()]);
-          if (active) setStatus("Oturum Hazır");
         }
       } catch (error) {
         if (active) setStatus(`Bağlantı hatası: ${errorText(error)}`);
