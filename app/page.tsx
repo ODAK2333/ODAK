@@ -459,16 +459,32 @@ export default function Home() {
         throw new Error("Kullanıcı oturumu bulunamadı. Sayfayı yenileyin.");
       }
 
-      const { error } = await db.from("messages").insert({
-        room_id: room.id,
-        user_id: user.id,
-        nickname: nick,
-        body,
-      });
+const { data: insertedMessage, error } = await db
+  .from("messages")
+  .insert({
+    room_id: room.id,
+    user_id: user.id,
+    nickname: nick,
+    body,
+  })
+  .select("*")
+  .single();
 
-      if (error) throw error;
+if (error) throw error;
 
-      setDraft("");
+setMessages((previous) => {
+  if (previous.some((message) => message.id === insertedMessage.id)) {
+    return previous;
+  }
+
+  return [...previous, insertedMessage].sort(
+    (a, b) =>
+      new Date(a.created_at).getTime() -
+      new Date(b.created_at).getTime()
+  );
+});
+
+setDraft("");
     } catch (error) {
       setStatus(`Mesaj gönderilemedi: ${errorText(error)}`);
     } finally {
