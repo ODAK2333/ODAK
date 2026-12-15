@@ -360,6 +360,7 @@ export default function Home() {
         },
         (payload) => {
           const newMessage = payload.new as Message;
+          console.log("ODAK YENİ MESAJ ALDI:", newMessage);
 
           if (newMessage.user_id === userId) return;
 
