@@ -11,6 +11,7 @@ type Room = {
   category: string;
   description: string | null;
   created_at: string;
+  max_participants: number;
 };
 
 type Message = {
@@ -43,6 +44,7 @@ export default function Home() {
   const [category, setCategory] = useState("Tümü");
   const [userId, setUserId] = useState<string | null>(null);
   const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({});
+  const [occupancy, setOccupancy] = useState<Record<string, number>>({});
 
   const categories = ["Tümü", "Tartışma", "Oyun", "Tanışma", "Anket", "İtiraf"];
 
@@ -60,6 +62,22 @@ export default function Home() {
 
     setRooms(data ?? []);
     return true;
+  }, [db]);
+
+  // Aktif odalardaki eş zamanlı katılımcı sayılarını yükle.
+  const loadOccupancy = useCallback(async () => {
+    const { data, error } = await db.rpc("get_room_occupancy");
+
+    if (error) {
+      setStatus(`Katılımcı sayıları yüklenemedi: ${error.message}`);
+      return;
+    }
+
+    const counts: Record<string, number> = {};
+    for (const item of data ?? []) {
+      counts[item.room_id] = Number(item.participant_count) || 0;
+    }
+    setOccupancy(counts);
   }, [db]);
 
   // Okunmamış mesaj sayılarını veritabanından hesapla.
@@ -152,7 +170,7 @@ export default function Home() {
         if (!active) return;
 
         if (loaded) {
-          await loadUnreadCounts(currentUser.id);
+          await Promise.all([loadUnreadCounts(currentUser.id), loadOccupancy()]);
           if (active) setStatus("Çevrimiçi");
         }
       } catch (error) {
@@ -165,7 +183,7 @@ export default function Home() {
     return () => {
       active = false;
     };
-  }, [db, loadRooms, loadUnreadCounts]);
+  }, [db, loadRooms, loadUnreadCounts, loadOccupancy]);
 
   // Oda listesini gerçek zamanlı takip et
   useEffect(() => {
@@ -191,6 +209,36 @@ export default function Home() {
       void db.removeChannel(channel);
     };
   }, [db, loadRooms]);
+
+  // Katılımcı sayılarını düzenli yenile.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      void loadOccupancy();
+    }, 10000);
+
+    return () => window.clearInterval(timer);
+  }, [loadOccupancy]);
+
+  // Aktif odada kaldığımız sürece oturumu canlı tut.
+  useEffect(() => {
+    if (!room) return;
+
+    const timer = window.setInterval(async () => {
+      const { data, error } = await db.rpc("heartbeat_room", {
+        p_room_id: room.id,
+      });
+
+      if (error) {
+        setStatus(`Oda bağlantısı yenilenemedi: ${error.message}`);
+      } else if (data === false) {
+        setStatus("Oda oturumun sona ermiş olabilir. Odalara dönüp yeniden katıl.");
+      }
+
+      void loadOccupancy();
+    }, 25000);
+
+    return () => window.clearInterval(timer);
+  }, [db, room?.id, loadOccupancy]);
 
   // Oda girişinde okuma zamanını kaydet
   async function markRoomAsRead(selectedRoom: Room) {
@@ -220,6 +268,37 @@ export default function Home() {
 
   // Odaya giriş
   async function enter(selectedRoom: Room) {
+    if (!userId) {
+      setStatus("Kullanıcı oturumu hazırlanıyor. Biraz sonra tekrar deneyin.");
+      return;
+    }
+
+    setStatus("Odaya giriş kontrol ediliyor…");
+
+    const { data: joinData, error: joinError } = await db.rpc("join_room", {
+      p_room_id: selectedRoom.id,
+    });
+
+    if (joinError) {
+      setStatus(`Odaya katılma kontrolü başarısız: ${joinError.message}`);
+      return;
+    }
+
+    const joinResult = Array.isArray(joinData) ? joinData[0] : joinData;
+
+    if (!joinResult?.success) {
+      setStatus(joinResult?.message || "Bu odaya şu anda katılamazsınız.");
+      setOccupancy((previous) => ({
+        ...previous,
+        [selectedRoom.id]: Number(joinResult?.participant_count) || 0,
+      }));
+      return;
+    }
+
+    setOccupancy((previous) => ({
+      ...previous,
+      [selectedRoom.id]: Number(joinResult.participant_count) || 0,
+    }));
     setRoom(selectedRoom);
     setMessages([]);
     setStatus("Sohbete bağlanıyor…");
@@ -235,8 +314,10 @@ export default function Home() {
       .limit(100);
 
     if (error) {
-      setStatus(`Mesajlar yüklenemedi: ${error.message}`);
+      await db.rpc("leave_room", { p_room_id: selectedRoom.id });
       setRoom(null);
+      setStatus(`Mesajlar yüklenemedi: ${error.message}`);
+      void loadOccupancy();
       return;
     }
 
@@ -477,6 +558,9 @@ export default function Home() {
 
                   <h3>{item.title}</h3>
                   <p>{item.description}</p>
+                  <p className="room-occupancy">
+                    {occupancy[item.id] ?? 0} / {item.max_participants} kişi
+                  </p>
                   <strong>Odaya katıl →</strong>
                 </button>
               );
@@ -497,10 +581,18 @@ export default function Home() {
         <section className="chat">
           <button
             className="back"
-            onClick={() => {
+            onClick={async () => {
+              const leavingRoomId = room.id;
               setRoom(null);
               setMessages([]);
               setDraft("");
+              const { error } = await db.rpc("leave_room", {
+                p_room_id: leavingRoomId,
+              });
+              if (error) {
+                setStatus(`Odadan çıkış kaydedilemedi: ${error.message}`);
+              }
+              void loadOccupancy();
             }}
           >
             ← Odalara dön
@@ -510,6 +602,9 @@ export default function Home() {
             <span className="pill">{room.category}</span>
             <h2>{room.title}</h2>
             <p>{room.description}</p>
+            <p className="room-occupancy">
+              {occupancy[room.id] ?? 1} / {room.max_participants} kişi
+            </p>
           </div>
 
           <div className="messages">
