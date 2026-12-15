@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
@@ -19,6 +18,7 @@ type Room = {
   category: string;
   description: string | null;
   is_active: boolean;
+  max_participants: number;
   created_at: string;
 };
 
@@ -40,6 +40,7 @@ export default function AdminPage() {
   const [title, setTitle] = useState("");
   const [category, setCategory] = useState("Tartışma");
   const [description, setDescription] = useState("");
+  const [maxParticipants, setMaxParticipants] = useState("7");
 
   const loadRooms = useCallback(async () => {
     const { data, error } = await db
@@ -112,6 +113,13 @@ export default function AdminPage() {
       return;
     }
 
+    const participantLimit = Number(maxParticipants);
+
+    if (!Number.isSafeInteger(participantLimit) || participantLimit < 1) {
+      setStatus("Kapasite en az 1 olan tam sayı olmalıdır.");
+      return;
+    }
+
     setBusy(true);
 
     try {
@@ -119,6 +127,7 @@ export default function AdminPage() {
         title: cleanTitle,
         category,
         description: description.trim() || null,
+        max_participants: participantLimit,
       };
 
       const result = editingId
@@ -148,6 +157,7 @@ export default function AdminPage() {
       setTitle("");
       setCategory("Tartışma");
       setDescription("");
+      setMaxParticipants("7");
       setEditingId(null);
 
       await loadRooms();
@@ -166,6 +176,7 @@ export default function AdminPage() {
     setTitle(room.title);
     setCategory(room.category);
     setDescription(room.description ?? "");
+    setMaxParticipants(String(room.max_participants ?? 7));
     setStatus("Oda düzenleme modunda.");
   }
 
@@ -174,6 +185,7 @@ export default function AdminPage() {
     setTitle("");
     setCategory("Tartışma");
     setDescription("");
+    setMaxParticipants("7");
   }
 
   async function toggleRoom(room: Room) {
@@ -488,6 +500,20 @@ export default function AdminPage() {
                   ))}
                 </select>
 
+                <label style={{ display: "grid", gap: 7, color: "#aebbd2" }}>
+                  Maksimum katılımcı sayısı
+                  <input
+                    type="number"
+                    min={1}
+                    step={1}
+                    required
+                    value={maxParticipants}
+                    onChange={(event) => setMaxParticipants(event.target.value)}
+                    placeholder="Örn. 3, 10, 25"
+                    style={fieldStyle}
+                  />
+                </label>
+
                 <textarea
                   maxLength={300}
                   placeholder="Oda açıklaması"
@@ -536,6 +562,10 @@ export default function AdminPage() {
                   </p>
 
                   <p>{room.description || "Açıklama yok."}</p>
+
+                  <p style={{ color: "#aebbd2" }}>
+                    Maksimum katılımcı: {room.max_participants ?? 7} kişi
+                  </p>
 
                   <div style={{ display: "flex", gap: 9, flexWrap: "wrap" }}>
                     <button
