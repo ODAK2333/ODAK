@@ -26,20 +26,11 @@ export function supabase() {
 
 // Genel uygulama için cihaz/tarayıcı başına ayrı anonim oturum.
 export function supabaseForDevice() {
+  // Sunucu tarafında localStorage kullanılamaz.
   if (typeof window === "undefined") {
     return createSupabaseClient();
   }
 
-  const deviceKey = "odak-device-id";
-  let deviceId = localStorage.getItem(deviceKey);
-
-  if (!deviceId) {
-    deviceId = crypto.randomUUID();
-    localStorage.setItem(deviceKey, deviceId);
-  }
-
-  return createSupabaseClient(`odak-device-${deviceId}`);
-} {
   const deviceKey = "odak-device-id";
   let deviceId = localStorage.getItem(deviceKey);
 
