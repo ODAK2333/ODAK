@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { supabase } from "../lib/supabase";
+import { supabaseForDevice } from "../lib/supabase";
 
 type Room = {
   id: string;
@@ -33,7 +33,7 @@ function errorText(error: unknown) {
 }
 
 export default function Home() {
-  const [db] = useState(() => supabase());
+  const [db] = useState(() => supabaseForDevice());
   const [rooms, setRooms] = useState<Room[]>([]);
   const [room, setRoom] = useState<Room | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
